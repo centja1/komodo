@@ -22,7 +22,7 @@
 ARG KOMODO_VERSION=0.0.0-dev
 
 ## Rust binaries: core, periphery and km (the CLI, bundled in the Core image).
-FROM rust:1.98.0-trixie AS builder
+FROM rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 AS builder
 WORKDIR /builder
 
 COPY Cargo.toml Cargo.lock ./
@@ -54,7 +54,7 @@ RUN --mount=type=cache,id=komodo-cargo-registry,target=/usr/local/cargo/registry
   strip /out/core /out/periphery /out/km
 
 ## Static UI, bundled in the Core image.
-FROM node:22.12-alpine AS ui-builder
+FROM node:22.23-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS ui-builder
 WORKDIR /builder
 COPY ./ui ./ui
 COPY ./client/core/ts ./client
@@ -62,7 +62,7 @@ RUN cd client && yarn && yarn build && yarn link
 RUN cd ui && yarn link komodo_client && yarn && yarn build
 
 ## Komodo Core
-FROM debian:trixie-slim AS core
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS core
 
 COPY ./bin/core/starship.toml /starship.toml
 COPY ./bin/core/debian-deps.sh .
@@ -74,7 +74,7 @@ COPY ./config/core.config.toml /config/.default.config.toml
 COPY --from=ui-builder /builder/ui/dist /app/ui
 COPY --from=builder /out/core /usr/local/bin/core
 COPY --from=builder /out/km /usr/local/bin/km
-COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
+COPY --from=denoland/deno:bin@sha256:b507583d3c68ba69f3ed2ce5969ae5b8b70f43421c781279c7aea06435263543 /deno /usr/local/bin/deno
 
 # Set $DENO_DIR and preload external Deno deps
 ENV DENO_DIR=/action-cache/deno
@@ -101,7 +101,7 @@ LABEL org.opencontainers.image.description="Komodo Core"
 LABEL org.opencontainers.image.licenses="GPL-3.0"
 
 ## Komodo Periphery
-FROM debian:trixie-slim AS periphery
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS periphery
 
 COPY ./bin/periphery/starship.toml /starship.toml
 COPY ./bin/periphery/debian-deps.sh .
