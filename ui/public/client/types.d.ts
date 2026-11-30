@@ -5561,6 +5561,13 @@ export interface StackListItemInfo {
     deployed_hash?: string;
     /** Latest short commit hash, or null. Only for repo based stacks */
     latest_hash?: string;
+    /**
+     * The paths of compose / additional files whose contents have changed
+     * since the stack was last deployed (ignoring whitespace-only changes),
+     * and which `DeployStackIfChanged` would act on.
+     * Empty if the stack is down / unknown, or has never been deployed.
+     */
+    changed_files?: string[];
 }
 export type StackListItem = ResourceListItem<StackListItemInfo>;
 export type ListStacksResponse = StackListItem[];

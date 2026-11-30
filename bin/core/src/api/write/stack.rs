@@ -528,6 +528,7 @@ impl Resolve<WriteArgs> for RefreshStackCache {
             &swarm_or_server,
             GetComposeContentsOnHost {
               file_paths: stack.all_file_dependencies(),
+              compose_file_paths: stack.compose_file_paths().to_vec(),
               name: stack.name.clone(),
               run_directory: stack.config.run_directory.clone(),
             },
@@ -546,10 +547,19 @@ impl Resolve<WriteArgs> for RefreshStackCache {
         let project_name = stack.project_name(true);
 
         let mut services = Vec::new();
+        let explicit_paths =
+          crate::stack::diff::explicit_paths(&stack);
 
         for contents in &contents {
           // Don't include additional files in service parsing
           if !stack.is_compose_file(&contents.path) {
+            continue;
+          }
+          // Nor files reached through include / extends
+          if crate::stack::diff::is_discovered(
+            &explicit_paths,
+            &contents.path,
+          ) {
             continue;
           }
           if let Err(e) = extract_services_into_res(
@@ -599,10 +609,18 @@ impl Resolve<WriteArgs> for RefreshStackCache {
       let project_name = stack.project_name(true);
 
       let mut services = Vec::new();
+      let explicit_paths = crate::stack::diff::explicit_paths(&stack);
 
       for contents in &remote_contents {
         // Don't include additional files in service parsing
         if !stack.is_compose_file(&contents.path) {
+          continue;
+        }
+        // Nor files reached through include / extends
+        if crate::stack::diff::is_discovered(
+          &explicit_paths,
+          &contents.path,
+        ) {
           continue;
         }
         if let Err(e) = extract_services_into_res(

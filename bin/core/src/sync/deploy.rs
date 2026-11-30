@@ -539,7 +539,10 @@ fn build_cache_for_stack<'a>(
               if let Some(deployed) =
                 deployed_contents.iter().find(|c| &c.path == path)
               {
-                if &deployed.contents != contents {
+                if crate::stack::diff::contents_differ(
+                  &deployed.contents,
+                  contents,
+                ) {
                   cache.insert(
                     target,
                     Some((
@@ -551,6 +554,13 @@ fn build_cache_for_stack<'a>(
                   );
                   return Ok(());
                 }
+              } else if crate::stack::diff::is_discovered(
+                &crate::stack::diff::explicit_paths(original),
+                path,
+              ) {
+                // Discovered through include / extends, and never
+                // reported by the deployed side: nothing to compare.
+                continue;
               } else {
                 cache.insert(
                   target,

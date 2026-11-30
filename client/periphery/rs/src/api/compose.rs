@@ -23,6 +23,11 @@ pub struct GetComposeContentsOnHost {
   pub run_directory: String,
   /// Both compose files and env / additional files, all relative to run directory.
   pub file_paths: Vec<StackFileDependency>,
+  /// The compose files among them. Periphery follows their `include` /
+  /// `extends.file` references and returns those files too.
+  /// Empty from an older Core: nothing is discovered.
+  #[serde(default)]
+  pub compose_file_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

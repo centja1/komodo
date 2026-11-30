@@ -426,6 +426,7 @@ impl Resolve<ExecuteArgs> for DeployStackIfChanged {
           deployed_contents,
           latest_contents,
           &services,
+          &crate::stack::diff::explicit_paths(&stack),
         )
       }
       (None, _) => DeployIfChangedAction::FullDeploy,
@@ -708,6 +709,8 @@ fn resolve_deploy_if_changed_action(
   deployed_contents: &[FileContents],
   latest_contents: &[StackRemoteFileContents],
   all_services: &[String],
+  // The Stack's own file paths, see `diff::explicit_paths`.
+  explicit_paths: &HashSet<String>,
 ) -> DeployIfChangedAction {
   let mut full_restart = false;
   let mut deploy = HashSet::<String>::new();
@@ -717,12 +720,23 @@ fn resolve_deploy_if_changed_action(
     let Some(deployed) =
       deployed_contents.iter().find(|c| c.path == latest.path)
     else {
+      // Discovered through include / extends, and never reported by
+      // the deployed side: nothing to compare (see `diff::is_discovered`).
+      if crate::stack::diff::is_discovered(
+        explicit_paths,
+        &latest.path,
+      ) {
+        continue;
+      }
       // If file doesn't exist in deployed contents, do full
       // deploy to align this.
       return DeployIfChangedAction::FullDeploy;
     };
-    // Ignore unchanged files
-    if latest.contents == deployed.contents {
+    // Ignore unchanged files (and whitespace-only changes)
+    if !crate::stack::diff::contents_differ(
+      &deployed.contents,
+      &latest.contents,
+    ) {
       continue;
     }
     match (latest.requires, latest.services.is_empty()) {
@@ -1410,5 +1424,177 @@ impl Resolve<ExecuteArgs> for RunStackService {
     update_update(update.clone()).await?;
 
     Ok(update)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn deployed(path: &str, contents: &str) -> FileContents {
+    FileContents {
+      path: path.to_string(),
+      contents: contents.to_string(),
+    }
+  }
+
+  fn latest(
+    path: &str,
+    contents: &str,
+    requires: StackFileRequires,
+  ) -> StackRemoteFileContents {
+    StackRemoteFileContents {
+      path: path.to_string(),
+      contents: contents.to_string(),
+      services: Vec::new(),
+      requires,
+    }
+  }
+
+  fn explicit(paths: &[&str]) -> HashSet<String> {
+    paths.iter().map(|p| p.to_string()).collect()
+  }
+
+  const COMPOSE: &str = "include:\n  - ../common/traefik.yml\nservices:\n  app:\n    extends:\n      file: base.yml\n      service: app\n";
+
+  fn is_full_deploy(action: DeployIfChangedAction) -> bool {
+    matches!(action, DeployIfChangedAction::FullDeploy)
+  }
+
+  fn is_nothing(action: DeployIfChangedAction) -> bool {
+    matches!(
+      action,
+      DeployIfChangedAction::Services { deploy, restart }
+        if deploy.is_empty() && restart.is_empty()
+    )
+  }
+
+  #[test]
+  fn changed_included_file_full_deploys() {
+    let action = resolve_deploy_if_changed_action(
+      &[
+        deployed("compose.yaml", COMPOSE),
+        deployed(
+          "../common/traefik.yml",
+          "image: traefik@sha256:aaa",
+        ),
+        deployed("base.yml", "image: nginx"),
+      ],
+      &[
+        latest("compose.yaml", COMPOSE, StackFileRequires::Redeploy),
+        latest(
+          "../common/traefik.yml",
+          "image: traefik@sha256:bbb",
+          StackFileRequires::Redeploy,
+        ),
+        latest(
+          "base.yml",
+          "image: nginx",
+          StackFileRequires::Redeploy,
+        ),
+      ],
+      &[String::from("app")],
+      &explicit(&["compose.yaml"]),
+    );
+    assert!(is_full_deploy(action));
+  }
+
+  #[test]
+  fn changed_extended_file_full_deploys() {
+    let action = resolve_deploy_if_changed_action(
+      &[
+        deployed("compose.yaml", COMPOSE),
+        deployed("base.yml", "image: nginx:1"),
+      ],
+      &[
+        latest("compose.yaml", COMPOSE, StackFileRequires::Redeploy),
+        latest(
+          "base.yml",
+          "image: nginx:2",
+          StackFileRequires::Redeploy,
+        ),
+      ],
+      &[String::from("app")],
+      &explicit(&["compose.yaml"]),
+    );
+    assert!(is_full_deploy(action));
+  }
+
+  #[test]
+  fn unchanged_discovered_files_do_nothing() {
+    let action = resolve_deploy_if_changed_action(
+      &[
+        deployed("compose.yaml", COMPOSE),
+        deployed("base.yml", "image: nginx\n"),
+      ],
+      &[
+        latest("compose.yaml", COMPOSE, StackFileRequires::Redeploy),
+        latest(
+          "base.yml",
+          "image: nginx  \r\n",
+          StackFileRequires::Redeploy,
+        ),
+      ],
+      &[String::from("app")],
+      &explicit(&["compose.yaml"]),
+    );
+    assert!(is_nothing(action));
+  }
+
+  #[test]
+  fn discovered_file_missing_from_deployed_does_not_loop() {
+    // Deployed by a Periphery which doesn't discover files (or before
+    // the upgrade): no redeploy, which wouldn't add the file anyway.
+    let action = resolve_deploy_if_changed_action(
+      &[deployed("compose.yaml", COMPOSE)],
+      &[
+        latest("compose.yaml", COMPOSE, StackFileRequires::Redeploy),
+        latest(
+          "base.yml",
+          "image: nginx",
+          StackFileRequires::Redeploy,
+        ),
+      ],
+      &[String::from("app")],
+      &explicit(&["compose.yaml"]),
+    );
+    assert!(is_nothing(action));
+  }
+
+  #[test]
+  fn explicit_file_missing_from_deployed_still_full_deploys() {
+    let action = resolve_deploy_if_changed_action(
+      &[deployed("compose.yaml", COMPOSE)],
+      &[
+        latest("compose.yaml", COMPOSE, StackFileRequires::Redeploy),
+        latest("config.yml", "a: 1", StackFileRequires::Restart),
+      ],
+      &[String::from("app")],
+      &explicit(&["compose.yaml", "config.yml"]),
+    );
+    assert!(is_full_deploy(action));
+  }
+
+  #[test]
+  fn explicit_entry_overrides_included_file() {
+    // The included traefik.yml is also a config file with
+    // requires = Restart: its change restarts, not redeploys.
+    let action = resolve_deploy_if_changed_action(
+      &[
+        deployed("compose.yaml", COMPOSE),
+        deployed("../common/traefik.yml", "a: 1"),
+      ],
+      &[
+        latest("compose.yaml", COMPOSE, StackFileRequires::Redeploy),
+        latest(
+          "../common/traefik.yml",
+          "a: 2",
+          StackFileRequires::Restart,
+        ),
+      ],
+      &[String::from("app")],
+      &explicit(&["compose.yaml", "../common/traefik.yml"]),
+    );
+    assert!(matches!(action, DeployIfChangedAction::FullRestart));
   }
 }

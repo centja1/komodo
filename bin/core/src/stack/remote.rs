@@ -77,6 +77,28 @@ pub async fn get_repo_compose_contents(
     }
   }
 
+  // Files reached through `include` / `extends.file`,
+  // read from inside the repo only.
+  let discovered = komodo_client::compose_deps::discover_for_stack(
+    stack,
+    &successful,
+    &komodo_client::compose_deps::DirFileSource {
+      run_directory: &run_directory,
+      confine_to: Some(&repo_path),
+    },
+    |contents| Ok(serde_yaml_ng::from_str(contents)?),
+  );
+  successful.extend(discovered.contents);
+  if let Some(missing_files) = &mut missing_files {
+    missing_files.extend(discovered.missing);
+  }
+  errored.extend(discovered.errors.into_iter().map(|(path, e)| {
+    FileContents {
+      path,
+      contents: format_serror(&e.into()),
+    }
+  }));
+
   Ok(RemoteComposeContents {
     successful,
     errored,

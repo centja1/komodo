@@ -197,6 +197,12 @@ pub struct StackListItemInfo {
   pub deployed_hash: Option<String>,
   /// Latest short commit hash, or null. Only for repo based stacks
   pub latest_hash: Option<String>,
+  /// The paths of compose / additional files whose contents have changed
+  /// since the stack was last deployed (ignoring whitespace-only changes),
+  /// and which `DeployStackIfChanged` would act on.
+  /// Empty if the stack is down / unknown, or has never been deployed.
+  #[serde(default)]
+  pub changed_files: Vec<String>,
 }
 
 impl StackListItemInfo {

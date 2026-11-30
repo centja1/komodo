@@ -36,6 +36,8 @@ use serde::Deserialize;
 
 pub mod api;
 pub mod busy;
+#[cfg(any(feature = "core", feature = "periphery", test))]
+pub mod compose_deps;
 pub mod deserializers;
 pub mod entities;
 pub mod parsers;

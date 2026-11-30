@@ -201,4 +201,48 @@ pub async fn validate_files(
       requires: file.requires,
     });
   }
+
+  // Files reached through `include` / `extends.file`. Tracked only,
+  // never passed to compose. Repo based stacks read inside the repo only.
+  let repo_root = (!stack.config.files_on_host
+    && (!stack.config.repo.is_empty()
+      || !stack.config.linked_repo.is_empty()))
+  .then(|| {
+    komodo_client::compose_deps::repo_root(run_directory)
+      .unwrap_or_else(|| run_directory.to_path_buf())
+  });
+  let discovered = komodo_client::compose_deps::discover_for_stack(
+    stack,
+    &res.file_contents,
+    &komodo_client::compose_deps::DirFileSource {
+      run_directory,
+      confine_to: repo_root.as_deref(),
+    },
+    |contents| Ok(serde_yaml_ng::from_str(contents)?),
+  );
+  res.file_contents.extend(discovered.contents);
+  if !discovered.missing.is_empty() {
+    res.logs.push(Log::error(
+      "Validate Files",
+      format_serror(
+        &anyhow!(
+          "Missing files: {}", discovered.missing.join(", ")
+        )
+        .context("Ensure the files included / extended by the compose files exist.")
+        .into(),
+      ),
+    ));
+    res.missing_files.extend(discovered.missing);
+    return;
+  }
+  for (path, e) in discovered.errors {
+    let error = format_serror(&e.into());
+    res
+      .logs
+      .push(Log::error("Read Compose File", error.clone()));
+    res.remote_errors.push(FileContents {
+      path,
+      contents: error,
+    });
+  }
 }

@@ -119,6 +119,7 @@ impl Resolve<crate::api::Args> for GetComposeContentsOnHost {
       name,
       run_directory,
       file_paths,
+      compose_file_paths,
     } = self;
     let root = periphery_config()
       .stack_dir()
@@ -127,6 +128,11 @@ impl Resolve<crate::api::Args> for GetComposeContentsOnHost {
       root.join(&run_directory).components().collect::<PathBuf>();
 
     let mut res = GetComposeContentsOnHostResponse::default();
+
+    let tracked = file_paths
+      .iter()
+      .map(|f| f.path.clone())
+      .collect::<Vec<_>>();
 
     for file in file_paths {
       let full_path = run_directory
@@ -158,6 +164,26 @@ impl Resolve<crate::api::Args> for GetComposeContentsOnHost {
         }
       }
     }
+
+    // Files reached through `include` / `extends.file` (files on host:
+    // not confined, the configured paths can point anywhere already).
+    let discovered = komodo_client::compose_deps::discover(
+      &res.contents,
+      &tracked,
+      &compose_file_paths,
+      &komodo_client::compose_deps::DirFileSource {
+        run_directory: &run_directory,
+        confine_to: None,
+      },
+      |contents| Ok(serde_yaml_ng::from_str(contents)?),
+    );
+    res.contents.extend(discovered.contents);
+    res.errors.extend(discovered.errors.into_iter().map(
+      |(path, e)| FileContents {
+        path,
+        contents: format_serror(&e.into()),
+      },
+    ));
 
     Ok(res)
   }

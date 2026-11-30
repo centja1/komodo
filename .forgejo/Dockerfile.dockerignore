@@ -1,0 +1,9 @@
+# Build context exclusions for .forgejo/Dockerfile (BuildKit picks up
+# <Dockerfile>.dockerignore). Mostly matters for local builds, where these
+# directories can be many GB.
+.git
+**/target
+**/node_modules
+**/dist
+docsite
+screenshots

@@ -13,7 +13,8 @@ import { CopyButton } from "mogh_ui";
 import { ICONS } from "@/lib/icons";
 import { ConfirmUpdate } from "mogh_ui";
 import { ShowHideButton } from "mogh_ui";
-import { languageFromPath, MonacoEditor } from "mogh_ui";
+import { languageFromPath, MonacoDiffEditor, MonacoEditor } from "mogh_ui";
+import { hexColorByIntention } from "mogh_ui";
 
 export default function StackInfo({
   id,
@@ -26,6 +27,9 @@ export default function StackInfo({
     { key: `stack-${id}-edits`, defaultValue: {} },
   );
   const [show, setShow] = useState<Record<string, boolean | undefined>>({});
+  const [showDiff, setShowDiff] = useState<
+    Record<string, boolean | undefined>
+  >({});
   const { canWrite } = usePermissions({ type: "Stack", id });
 
   const { mutateAsync, isPending } = useWrite("WriteStackFileContents", {
@@ -39,8 +43,11 @@ export default function StackInfo({
     },
   });
 
-  const notDown = useStack(id)?.info.state !== Types.StackState.Down;
+  const listInfo = useStack(id)?.info;
+  const notDown = listInfo?.state !== Types.StackState.Down;
+  const changedFiles = listInfo?.changed_files ?? [];
   const stack = useFullStack(id);
+  const deployedContents = stack?.info?.deployed_contents;
 
   const filesOnHost = stack?.config?.files_on_host ?? false;
   const gitRepo = !!(stack?.config?.repo || stack?.config?.linked_repo);
@@ -104,6 +111,12 @@ export default function StackInfo({
       {latestContents &&
         latestContents.map((content) => {
           const showContents = show[content.path] ?? defaultShowContents;
+          // Changed since last deploy, see 'info.changed_files'.
+          const changed = changedFiles.includes(content.path);
+          const deployed = deployedContents?.find(
+            (deployed) => deployed.path === content.path,
+          );
+          const diff = changed && !edits[content.path] && showDiff[content.path];
           const handleToggleShow = () => {
             setShow((show) => ({
               ...show,
@@ -144,6 +157,29 @@ export default function StackInfo({
 
                 {/* SAVE */}
                 <Group>
+                  {changed && (
+                    <Button
+                      variant="outline"
+                      color={hexColorByIntention("Warning")}
+                      leftSection={<ICONS.ConfigChanged size="1rem" />}
+                      title={
+                        deployed
+                          ? "Changed since last deploy. Show the diff against the deployed contents."
+                          : "New file since last deploy."
+                      }
+                      disabled={!deployed || !!edits[content.path]}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowDiff((diff) => ({
+                          ...diff,
+                          [content.path]: !diff[content.path],
+                        }));
+                        setShow((show) => ({ ...show, [content.path]: true }));
+                      }}
+                    >
+                      {!deployed ? "New File" : diff ? "Hide Diff" : "Diff"}
+                    </Button>
+                  )}
                   {canEdit && (
                     <>
                       <Button
@@ -185,7 +221,20 @@ export default function StackInfo({
               </Group>
 
               {/* CONTENTS */}
-              {showContents && (
+              {showContents && diff && (
+                <Stack gap="xs">
+                  <Text size="sm" c="dimmed">
+                    Deployed (left) → Latest (right)
+                  </Text>
+                  <MonacoDiffEditor
+                    original={deployed?.contents}
+                    modified={content.contents}
+                    language={languageFromPath(content.path)}
+                    readOnly
+                  />
+                </Stack>
+              )}
+              {showContents && !diff && (
                 <MonacoEditor
                   value={edits[content.path] ?? content.contents}
                   language={languageFromPath(content.path)}

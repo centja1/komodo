@@ -99,6 +99,13 @@ impl super::KomodoResource for Stack {
     let status = stack_status_cache().get(&stack.id).await;
     let state = get_cached_stack_state(&stack.id).await;
     let project_name = stack.project_name(false);
+    let changed_files =
+      if matches!(state, StackState::Down | StackState::Unknown) {
+        Vec::new()
+      } else {
+        crate::stack::diff::changed_files(&stack)
+      };
+
     let services = status
       .as_ref()
       .map(|s| {
@@ -226,6 +233,7 @@ impl super::KomodoResource for Stack {
         status,
         services,
         project_missing,
+        changed_files,
         file_contents: !stack.config.file_contents.is_empty(),
         swarm_id: stack.config.swarm_id,
         swarm_name,
