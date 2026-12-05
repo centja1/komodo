@@ -472,6 +472,10 @@ async fn handle_resolve_result(
 ) -> anyhow::Result<Update> {
   match res {
     Ok(res) => Ok(res),
+    // No update was created for this execution (DeployStackIfChanged
+    // creates its own later), so there is none to close. Return the
+    // error itself instead of failing on a lookup by an empty id.
+    Err(e) if update_id.is_empty() => Err(e),
     Err(e) => {
       let mut update =
         find_one_by_id(&db_client().updates, update_id)

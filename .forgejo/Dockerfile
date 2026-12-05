@@ -22,7 +22,7 @@
 ARG KOMODO_VERSION=0.0.0-dev
 
 ## Rust binaries: core, periphery and km (the CLI, bundled in the Core image).
-FROM rust:1.100.1-trixie@sha256:a3bc561ec852be20425a44271bb91b77669b42e6a46e6798b3e1d4d7f4666674 AS builder
+FROM rust:1.100.1-trixie@sha256:81a87d0b3d296888fc77f27fa8cd09a17b211a77f029254cbd6e67d148ec4539 AS builder
 WORKDIR /builder
 
 COPY Cargo.toml Cargo.lock ./
@@ -54,7 +54,7 @@ RUN --mount=type=cache,id=komodo-cargo-registry,target=/usr/local/cargo/registry
   strip /out/core /out/periphery /out/km
 
 ## Static UI, bundled in the Core image.
-FROM node:22.23-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS ui-builder
+FROM node:22.23-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS ui-builder
 WORKDIR /builder
 COPY ./ui ./ui
 COPY ./client/core/ts ./client

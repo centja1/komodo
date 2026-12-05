@@ -1,8 +1,9 @@
 use std::{collections::HashSet, str::FromStr};
 
 use anyhow::{Context, anyhow};
-use database::mungos::mongodb::bson::{
-  doc, oid::ObjectId, to_bson, to_document,
+use database::mungos::{
+  by_id::find_one_by_id,
+  mongodb::bson::{doc, oid::ObjectId, to_bson, to_document},
 };
 use formatting::format_serror;
 use interpolate::Interpolator;
@@ -16,11 +17,11 @@ use komodo_client::{
     stack::{
       Stack, StackFileRequires, StackInfo, StackRemoteFileContents,
     },
-    update::{Log, Update},
+    update::{Log, Update, UpdateStatus},
     user::User,
   },
 };
-use mogh_error::AddStatusCodeError as _;
+use mogh_error::{AddStatusCodeError as _, Serror};
 use mogh_resolver::Resolve;
 use periphery_client::api::{
   DeployStackResponse, compose::*, swarm::DeploySwarmStack,
@@ -444,8 +445,9 @@ impl Resolve<ExecuteArgs> for DeployStackIfChanged {
         // Don't actually send it here, let the handler send it after it can set action state.
         // This is usually done in crate::helpers::update::init_execution_update.
         update.id = add_update_without_send(&update).await?;
+        let update_id = update.id.clone();
 
-        DeployStack {
+        let res = DeployStack {
           stack: stack.name,
           services: Vec::new(),
           stop_time: self.stop_time,
@@ -455,7 +457,17 @@ impl Resolve<ExecuteArgs> for DeployStackIfChanged {
           update,
           task_id: *task_id,
         })
-        .await
+        .await;
+
+        // The caller only knows the update it passed in, which has
+        // no id for DeployStackIfChanged. If DeployStack fails early
+        // (for example because the Stack is already busy), close the
+        // update created here, or it stays in progress forever.
+        if let Err(e) = &res {
+          finalize_update_with_error(&update_id, &e.error).await;
+        }
+
+        res
       }
       DeployIfChangedAction::FullRestart => {
         // For git repo based stacks, need to do a
@@ -560,6 +572,36 @@ impl Resolve<ExecuteArgs> for DeployStackIfChanged {
         }
       }
     }
+  }
+}
+
+/// Closes an update with an error log, unless it is already complete.
+/// It is read from the db first, so logs written before the error are kept.
+async fn finalize_update_with_error(
+  update_id: &str,
+  error: &anyhow::Error,
+) {
+  let res = async {
+    let mut update = find_one_by_id(&db_client().updates, update_id)
+      .await
+      .context("Failed to query to db")?
+      .context("No Update exists with given id")?;
+    if matches!(update.status, UpdateStatus::Complete) {
+      return anyhow::Ok(());
+    }
+    update.push_error_log(
+      "Execution error",
+      format_serror(&Serror::from(error)),
+    );
+    update.finalize();
+    update_update(update).await
+  }
+  .await;
+  if let Err(e) = res {
+    warn!(
+      update_id,
+      "Failed to close Update after execution error | {e:#}"
+    );
   }
 }
 
